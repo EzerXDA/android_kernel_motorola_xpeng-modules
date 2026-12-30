@@ -287,15 +287,31 @@ int egisfp_interrupt_init(struct egisfp_dev_t *egis_dev, int int_mode, int detec
 		egis_dev->request_irq_done = 1;
 	}
 	INFO_PRINT(" %s : current flag : %d disable: %d enable: %d \n", __func__, egis_dev->fps_ints.drdy_irq_flag, DRDY_IRQ_DISABLE, DRDY_IRQ_ENABLE);
-	spin_lock_irqsave(&egis_dev->irq_lock, irqflags);
-	if (egis_dev->fps_ints.drdy_irq_flag == DRDY_IRQ_DISABLE)
 	{
-		egis_dev->fps_ints.drdy_irq_flag = DRDY_IRQ_ENABLE;
-		INFO_PRINT(" %s : enable irq with mode = %d \n", __func__, int_mode);
-		enable_irq_wake(egis_dev->gpio_irq);
-		enable_irq(egis_dev->gpio_irq);
+		bool do_enable = false;
+		bool do_wake = false;
+
+		spin_lock_irqsave(&egis_dev->irq_lock, irqflags);
+		if (egis_dev->fps_ints.drdy_irq_flag == DRDY_IRQ_DISABLE)
+		{
+			egis_dev->fps_ints.drdy_irq_flag = DRDY_IRQ_ENABLE;
+			do_enable = true;
+			if (!egis_dev->irq_wake_enabled)
+			{
+				egis_dev->irq_wake_enabled = true;
+				do_wake = true;
+			}
+		}
+		spin_unlock_irqrestore(&egis_dev->irq_lock, irqflags);
+
+		if (do_wake)
+			enable_irq_wake(egis_dev->gpio_irq);
+		if (do_enable)
+		{
+			INFO_PRINT(" %s : enable irq with mode = %d \n", __func__, int_mode);
+			enable_irq(egis_dev->gpio_irq);
+		}
 	}
-	spin_unlock_irqrestore(&egis_dev->irq_lock, irqflags);
 
 	return err;
 }
@@ -315,16 +331,31 @@ int egisfp_interrupt_free(struct egisfp_dev_t *egis_dev)
 {
 	unsigned long irqflags;
 	DEBUG_PRINT(" %s \n", __func__);
-	spin_lock_irqsave(&egis_dev->irq_lock, irqflags);
-	egis_dev->fps_ints.finger_on = 0;
-	if (egis_dev->fps_ints.drdy_irq_flag == DRDY_IRQ_ENABLE)
 	{
-		DEBUG_PRINT(" %s : irq disable \n", __func__);
-		disable_irq_nosync(egis_dev->gpio_irq);
-		del_timer_sync(&egis_dev->fps_ints.timer);
-		egis_dev->fps_ints.drdy_irq_flag = DRDY_IRQ_DISABLE;
+		bool do_del_timer = false;
+		bool do_unwake = false;
+
+		spin_lock_irqsave(&egis_dev->irq_lock, irqflags);
+		egis_dev->fps_ints.finger_on = 0;
+		if (egis_dev->fps_ints.drdy_irq_flag == DRDY_IRQ_ENABLE)
+		{
+			DEBUG_PRINT(" %s : irq disable \n", __func__);
+			disable_irq_nosync(egis_dev->gpio_irq);
+			egis_dev->fps_ints.drdy_irq_flag = DRDY_IRQ_DISABLE;
+			do_del_timer = true;
+		}
+		if (egis_dev->irq_wake_enabled)
+		{
+			egis_dev->irq_wake_enabled = false;
+			do_unwake = true;
+		}
+		spin_unlock_irqrestore(&egis_dev->irq_lock, irqflags);
+
+		if (do_unwake)
+			disable_irq_wake(egis_dev->gpio_irq);
+		if (do_del_timer)
+			del_timer_sync(&egis_dev->fps_ints.timer);
 	}
-	spin_unlock_irqrestore(&egis_dev->irq_lock, irqflags);
 	return 0;
 }
 
